@@ -1,0 +1,216 @@
+task.toml
+
+artifacts = ["/app/report.json"]
+
+[task]
+name = "dynamo/log-report"
+description = "Parse an Apache-style access log into a JSON summary report."
+
+[metadata]
+category = "data_processing_and_etl"
+subcategory = "text_processing"
+task_objective = ["transform", "generate"]
+artifact_type = ["generated_output_artifact"]
+expert_time_estimate_hours = 0.3
+difficulty_explanation = "Parse a small access log and emit summary statistics."
+solution_explanation = "Read the log, count requests and unique IPs, and identify the most frequently requested path."
+verification_explanation = "Validate the contents of the generated JSON report."
+
+[verifier]
+timeout_sec = 120.0
+
+[agent]
+timeout_sec = 120.0
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240
+gpus = 0
+allow_internet = false
+mcp_servers = []
+
+
+instruction.md
+
+Your working directory contains an Apache-style access log at:
+
+`/app/access.log`
+
+Analyze the log and create a JSON report at:
+
+`/app/report.json`
+
+The report must contain exactly the following fields:
+
+```json
+{
+  "total_requests": 0,
+  "unique_ips": 0,
+  "top_path": ""
+}
+
+
+---
+
+## `environment/Dockerfile`
+
+```dockerfile
+FROM python:3.12.10-slim@sha256:2d1bc4e6dfb1c893ad8ace4e25f6ee146c71d1d7c270ff5572b1b0dca6f7c8b0
+
+RUN pip install --no-cache-dir \
+    pytest==8.4.1 \
+    pytest-json-ctrf==0.3.5
+
+WORKDIR /app
+
+COPY access.log /app/access.log
+
+tests/test_outputs.py
+
+import json
+from pathlib import Path
+
+
+REPORT_PATH = Path("/app/report.json")
+
+EXPECTED = {
+    "total_requests": 6,
+    "unique_ips": 3,
+    "top_path": "/index.html",
+}
+
+
+def test_report_exists():
+    assert REPORT_PATH.exists(), "report.json was not created"
+
+
+def test_report_is_valid_json():
+    with REPORT_PATH.open() as f:
+        report = json.load(f)
+
+    assert report == EXPECTED, (
+        f"unexpected report contents:\n"
+        f"expected={EXPECTED}\n"
+        f"actual={report}"
+    )
+
+tests/test.sh
+
+#!/bin/bash
+set -euo pipefail
+
+mkdir -p /logs/verifier
+
+pytest \
+  /tests/test_outputs.py \
+  --json-report \
+  --json-report-file=/logs/verifier/ctrf.json \
+  -rA
+
+status=$?
+
+if [ "$status" -eq 0 ]; then
+    echo "1" > /logs/verifier/reward.txt
+else
+    echo "0" > /logs/verifier/reward.txt
+fi
+
+exit "$status"
+
+task.toml
+
+artifacts = ["/app/report.json"]
+
+[task]
+name = "dynamo/log-report"
+description = "Parse an access log into a JSON report."
+
+[verifier]
+timeout_sec = 120.0
+
+[metadata]
+category =
+subcategory =
+task_objective =
+artifact_type =
+expert_time_estimate_hours =
+model_tested =
+agent_tested =
+difficulty_explanation =
+solution_explanation =
+verification_explanation =
+
+[environment]
+allow_internet = false
+mcp_servers = []
+
+# Task
+
+The file `/app/access.log` contains web server access logs.
+
+Create `/app/report.json`.
+
+The JSON must contain:
+
+{
+  "total_requests": 0,
+  "unique_ips": 0,
+  "top_path": ""
+}
+
+Success criteria:
+
+1. Create `/app/report.json`.
+2. `total_requests` equals the number of log entries.
+3. `unique_ips` equals the number of unique IP addresses.
+4. `top_path` equals the most frequently requested path.
+
+harbor run -p log-report -a oracle
+reward.txt
+
+1
+CTRF summary (oracle)
+
+tests/test_outputs.py::test_report_exists PASSED
+tests/test_outputs.py::test_total_requests PASSED
+tests/test_outputs.py::test_unique_ips PASSED
+tests/test_outputs.py::test_top_path PASSED
+
+4 passed in 0.xx s
+
+harbor run -p log-report --agent nop
+
+reward.txt
+
+0
+
+CTRF summary (nop)
+
+tests/test_outputs.py::test_report_exists FAILED
+
+1 failed in 0.xx s
+
+cat > /app/report.json <<EOF
+{
+  "total_requests": 999,
+  "unique_ips": 3,
+  "top_path": "/index.html"
+}
+EOF
+
+harbor run -p log-report -a oracle
+
+reward.txt
+
+0
+
+tests/test_outputs.py::test_total_requests FAILED
+
+E       AssertionError:
+E       expected total_requests = 6
+E       got total_requests = 999
+
+1 failed, 3 passed
+
